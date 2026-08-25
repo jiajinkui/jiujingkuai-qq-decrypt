@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.pyo
+build/
+dist/
+_log/
+*.log
+酒精块.exe
+.idea/
+.vscode/
