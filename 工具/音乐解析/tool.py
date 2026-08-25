@@ -1,144 +1,21 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""酒精块（增强版）: 原版全部功能 + 全平台音乐解密
+"""音乐解析工具：QQ音乐 / 酷狗音乐 / 网易云音乐 加密文件解析。
 
-原理：把原版主程序字节码原样加载执行，仅在界面上追加一个
-“音乐解析”按钮，点击后弹出多平台解密对话框。
-解密引擎来自 QKKDecrypt（GPLv3，仅本地处理合法下载的音乐文件）。
-支持平台：
-  - QQ音乐   .mflac / .mgg / .mmp4
-  - 酷狗音乐 .kgm / .kgma / .kgg / .vpr
-  - 网易云   .ncm
+标准工具接口：def on_click(root) —— 由酒精块壳程序调用。
+解密引擎放在本工具目录的 引擎/QKKDecrypt 下（GPLv3）。
 """
 
-import calendar as _calendar  # noqa: F401  确保打包时包含
-import __future__  # noqa: F401
-import base64  # noqa: F401
-import concurrent.futures  # noqa: F401
-import copy  # noqa: F401
-import ctypes  # noqa: F401
-import ctypes.wintypes  # noqa: F401
-import dataclasses  # noqa: F401
-import datetime  # noqa: F401
-import functools  # noqa: F401
-import hashlib  # noqa: F401
-import json  # noqa: F401
-import logging  # noqa: F401
-import lzma  # noqa: F401
-import marshal
-import math  # noqa: F401
 import os
 import pathlib
-import re  # noqa: F401
-import shutil  # noqa: F401
-import struct  # noqa: F401
-import subprocess  # noqa: F401
 import sys
-import tempfile  # noqa: F401
 import threading
-import time  # noqa: F401
-import tkinter as tk  # noqa: F401
+import tkinter as tk
 import traceback
-import types
-import typing  # noqa: F401
-import urllib.error  # noqa: F401
-import urllib.request  # noqa: F401
-from pathlib import Path
-from tkinter import filedialog, messagebox, ttk  # noqa: F401
+from tkinter import filedialog, messagebox, ttk
 
-if sys.stdout is None:
-    sys.stdout = open(os.devnull, "w", encoding="utf-8")
-if sys.stderr is None:
-    sys.stderr = open(os.devnull, "w", encoding="utf-8")
-
-
-def _resource(name):
-    base = getattr(sys, "_MEIPASS", None)
-    if base:
-        return os.path.join(base, name)
-    return os.path.join(os.path.dirname(os.path.abspath(__file__)), name)
-
-
-def _load_pyc(name):
-    data = open(_resource(name), "rb").read()
-    return marshal.loads(data[16:])
-
-
-def _find_tools_frame(root):
-    target = []
-
-    def walk(w):
-        if target:
-            return
-        texts = []
-        for c in w.winfo_children():
-            try:
-                texts.append(str(c.cget("text")))
-            except tk.TclError:
-                texts.append("")
-        if "日志…" in texts and "格式…" in texts and "管理组合…" in texts:
-            target.append(w)
-            return
-        for c in w.winfo_children():
-            walk(c)
-
-    walk(root)
-    return target[0] if target else None
-
-
-def _add_qq_button(app):
-    root = app.root
-    _log = os.path.join(os.environ.get("TEMP", "."), "酒精块_增强版.log")
-    try:
-        frame = _find_tools_frame(root)
-        if frame is None:
-            return
-        ref = None
-        for c in frame.winfo_children():
-            try:
-                if str(c.cget("text")) == "日志…":
-                    ref = c
-                    break
-            except tk.TclError:
-                pass
-        if ref is None:
-            return
-        kw = {}
-        for key in (
-            "bg", "fg", "activebackground", "activeforeground", "relief",
-            "font", "bd", "highlightthickness", "cursor", "padx", "pady",
-        ):
-            try:
-                kw[key] = ref.cget(key)
-            except tk.TclError:
-                pass
-        btn = tk.Button(frame, text="音乐解析", command=lambda: _open_music_parser(app), **kw)
-        try:
-            info = ref.pack_info()
-            btn.pack(**info)
-        except tk.TclError:
-            info = ref.grid_info()
-            btn.grid(**info)
-    except Exception:
-        try:
-            with open(_log, "a", encoding="utf-8") as f:
-                f.write("QQ button error: " + traceback.format_exc())
-        except Exception:
-            pass
-
-
-def _default_input_dir():
-    candidate = pathlib.Path.home() / "Music" / "VipSongsDownload"
-    return str(candidate) if candidate.exists() else ""
-
-
-def _default_output_dir():
-    if getattr(sys, "frozen", False):
-        base = pathlib.Path(sys.executable).resolve().parent
-    else:
-        base = pathlib.Path(__file__).resolve().parent
-    return str(base / "音乐解析输出")
-
+TOOL_DIR = pathlib.Path(__file__).resolve().parent
+ENGINE_DIR = TOOL_DIR / "引擎" / "QKKDecrypt" / "src"
 
 PLATFORM_LABELS = {
     "auto": "自动检测",
@@ -155,6 +32,19 @@ SUPPORTED_HINT = (
     "酷狗音乐：.kgm / .kgma / .kgg / .vpr\n"
     "网易云音乐：.ncm"
 )
+
+
+def _default_input_dir():
+    candidate = pathlib.Path.home() / "Music" / "VipSongsDownload"
+    return str(candidate) if candidate.exists() else ""
+
+
+def _default_output_dir():
+    if getattr(sys, "frozen", False):
+        base = pathlib.Path(sys.executable).resolve().parent
+    else:
+        base = TOOL_DIR
+    return str(base / "音乐解析输出")
 
 
 def _detect_platforms(inp):
@@ -191,10 +81,8 @@ def _platform_settings(platform, fmt):
 
 
 def _run_platform_batch(platform, inp, outp, fmt, sink):
-    """Run one platform batch in-process using the bundled QKKDecrypt engine."""
-    qkk_dir = os.path.join(_resource(""), "qkk")
-    if qkk_dir not in sys.path:
-        sys.path.insert(0, qkk_dir)
+    if str(ENGINE_DIR) not in sys.path:
+        sys.path.insert(0, str(ENGINE_DIR))
     from src.Application.models import BatchRunConfig
     from src.Application.decrypt_service import run_batch
     from src.Infrastructure.platforms.registry import build_platform_adapter
@@ -208,12 +96,10 @@ def _run_platform_batch(platform, inp, outp, fmt, sink):
         settings=_platform_settings(platform, fmt),
         event_sink=sink,
     )
-    adapter = build_platform_adapter(platform)
-    run_batch(batch, adapter)
+    run_batch(batch, build_platform_adapter(platform))
 
 
-def _open_music_parser(app):
-    root = app.root
+def on_click(root):
     win = tk.Toplevel(root)
     win.title("音乐解析")
     win.transient(root)
@@ -230,7 +116,7 @@ def _open_music_parser(app):
     totals = {"success": 0, "skipped": 0, "failed": 0}
 
     def browse_input():
-        chosen = filedialog.askdirectory(title="选择音乐文件目录", initialdir=input_var.get() or str(Path.home()))
+        chosen = filedialog.askdirectory(title="选择音乐文件目录", initialdir=input_var.get() or str(pathlib.Path.home()))
         if chosen:
             input_var.set(chosen)
 
@@ -243,7 +129,7 @@ def _open_music_parser(app):
     ttk.Entry(body, textvariable=input_var, width=48).grid(row=1, column=0, columnspan=2, sticky="ew", pady=(4, 8))
     ttk.Button(body, text="浏览…", command=browse_input).grid(row=1, column=2, sticky="e", padx=(8, 0), pady=(4, 8))
 
-    ttk.Label(body, text="输出目录（解密后的歌曲）").grid(row=2, column=0, columnspan=3, sticky="w")
+    ttk.Label(body, text="输出目录（解析后的歌曲）").grid(row=2, column=0, columnspan=3, sticky="w")
     ttk.Entry(body, textvariable=output_var, width=48).grid(row=3, column=0, columnspan=2, sticky="ew", pady=(4, 8))
     ttk.Button(body, text="浏览…", command=browse_output).grid(row=3, column=2, sticky="e", padx=(8, 0), pady=(4, 8))
 
@@ -267,7 +153,7 @@ def _open_music_parser(app):
     buttons = ttk.Frame(body)
     buttons.grid(row=8, column=0, columnspan=4, sticky="e", pady=(12, 0))
     close_btn = ttk.Button(buttons, text="关闭", command=win.destroy)
-    start_btn = ttk.Button(buttons, text="开始解密", command=lambda: start())
+    start_btn = ttk.Button(buttons, text="开始解析", command=lambda: start())
     start_btn.pack(side="right")
     close_btn.pack(side="right", padx=(0, 8))
 
@@ -281,9 +167,9 @@ def _open_music_parser(app):
                 idx = payload.get("index", 0)
                 total = payload.get("total", 0)
                 name_only = pathlib.Path(str(payload.get("input_path", ""))).name
-                status_var.set(f"正在解密 {idx}/{total}：{name_only}")
+                status_var.set(f"正在解析 {idx}/{total}：{name_only}")
             elif name == "batch_transcode_started":
-                status_var.set("解密完成，正在转码…")
+                status_var.set("解析完成，正在转码…")
             elif name == "batch_transcode_progress":
                 status_var.set(f"转码中：{payload.get('current', payload.get('index', ''))}/{payload.get('total', '')}")
             elif name == "batch_finished":
@@ -317,11 +203,7 @@ def _open_music_parser(app):
     def fail(err):
         bar.stop()
         set_running(False)
-        messagebox.showerror(
-            "音乐解析",
-            f"出错了：{err}\n\n请确认对应客户端已登录后重试。",
-            parent=win,
-        )
+        messagebox.showerror("音乐解析", f"出错了：{err}\n\n请确认对应客户端已登录后重试。", parent=win)
         status_var.set("出错")
 
     def start():
@@ -367,39 +249,3 @@ def _open_music_parser(app):
 
     win.update_idletasks()
     win.grab_set()
-
-
-def main():
-    try:
-        rt_mod = types.ModuleType("rename_tool")
-        rt_mod.__file__ = "rename_tool.py"
-        exec(_load_pyc("rename_tool.pyc"), rt_mod.__dict__)
-        sys.modules["rename_tool"] = rt_mod
-
-        mod = types.ModuleType("酒精块")
-        mod.__file__ = "酒精块.py"
-        exec(_load_pyc("酒精块.pyc"), mod.__dict__)
-
-        orig_init = mod.App.__init__
-
-        def patched_init(self, root):
-            orig_init(self, root)
-            try:
-                root.after(400, lambda: _add_qq_button(self))
-            except Exception:
-                pass
-
-        mod.App.__init__ = patched_init
-        mod.main()
-    except Exception:
-        try:
-            log = open(os.path.join(os.path.dirname(sys.executable), "酒精块错误.log"), "w", encoding="utf-8")
-            log.write(traceback.format_exc())
-            log.close()
-        except Exception:
-            pass
-        raise
-
-
-if __name__ == "__main__":
-    main()

@@ -1,48 +1,43 @@
-# 酒精块 · QQ音乐解密插件
+# 酒精块 · 模块化工具
 
-给「酒精块」批量重命名工具增加 **QQ音乐解密** 功能的插件源码与插入说明。
+酒精块是一个「批量重命名 + 工具抽屉」桌面应用：主程序负责启动和注册按钮，
+每个小工具是一个独立文件夹，**放进去即可用，无需重新打包**。
 
-## 功能
+## 已内置工具
+
+### 音乐解析
 
 - 解密主流音乐平台 PC 客户端下载的加密音频：
   - **QQ音乐**：`.mgg` / `.mflac` / `.mmp4`（QMCv2 / musicex 格式）
   - **酷狗音乐**：`.kgm` / `.kgma` / `.kgg` / `.vpr`
   - **网易云音乐**：`.ncm`
-- 支持「自动检测」：把各平台的加密文件放在同一个目录，自动识别并批量处理
-- 解密后可输出 `m4a` / `mp3` / `flac` / `wav`（默认 m4a 320kbps）
-- 在酒精块左侧工具区新增一个 **「音乐解析」** 按钮，点击弹出对话框：
-  - 选择音乐文件目录（默认 `C:\Users\<用户名>\Music\VipSongsDownload`）
-  - 选择输出目录
-  - 选择平台（自动检测 / QQ / 酷狗 / 网易云）
-  - 选择输出格式
-  - 显示处理进度与结果统计
-
-## 工作原理
+- 支持「自动检测」：各平台加密文件放同一目录，自动识别并批量处理
+- 输出 `m4a` / `mp3` / `flac` / `wav`（默认 m4a 320kbps）
+- 在酒精块左侧工具区点击 **「音乐解析」**，选择目录、平台、格式即可
 
 各平台解密方式：
 
-- **QQ音乐**：读取文件尾部 `musicex` 标记解析歌曲 ID；密钥优先用文件内嵌 `ekey` 或本地缓存，
-  否则从运行中且已登录的 QQ音乐进程读取登录态，向官方接口换取 `ekey`，再做 QMCv2 本地解密
+- **QQ音乐**：读取文件尾部 `musicex` 标记解析歌曲 ID；密钥优先用文件内嵌
+  `ekey` 或本地缓存，否则从运行中且已登录的 QQ音乐进程读取登录态，向官方
+  接口换取 `ekey`，再做 QMCv2 本地解密
 - **酷狗音乐**：文件级离线解密（`.kgg` 需要酷狗客户端的 `KGMusicV3.db`）
 - **网易云音乐**：文件级离线解密（`.ncm`）
 
-统一用 ffmpeg 转码为所选格式。
-
-> 仅用于解密你本人合法下载、有权限使用的本地音乐文件。
+> 仅用于处理你本人合法下载、有权限使用的本地音乐文件。
 
 ## 目录结构
 
 ```
 jiujingkuai-qq-decrypt/
-├── 插件/
-│   └── 酒精块_enhanced.pyw    # 插件完整代码：加按钮 + 解密对话框 + 调用引擎
-├── 引擎/
-│   └── QKKDecrypt/            # 解密引擎（第三方，GPLv3）
-│       ├── src/               # 引擎源码（QQ/酷狗/网易云解密实现）
-│       ├── LICENSE
-│       ├── README.md
-│       └── THIRD_PARTY_LICENSES.md
-├── 插入方式.md                 # 如何把插件加进酒精块（代码级说明）
+├── 壳/
+│   └── 酒精块_enhanced.pyw    # 壳程序：加载原版 + 扫描工具 + 注册按钮
+├── 工具/
+│   └── 音乐解析/               # 音乐解析工具（自带解密引擎）
+│       ├── tool.json
+│       ├── tool.py
+│       └── 引擎/QKKDecrypt/   # 解密引擎源码（第三方，GPLv3）
+├── 工具模板/                   # 新工具模板（复制即可）
+├── 模块化开发.md               # 如何加一个小工具
 ├── 构建.md                     # 如何打包成独立 exe
 ├── LICENSE                    # GPLv3
 └── README.md
@@ -50,26 +45,31 @@ jiujingkuai-qq-decrypt/
 
 ## 快速开始
 
-### 1. 在酒精块里加入按钮（代码方式）
+### 加一个新工具
 
-把 `插件/酒精块_enhanced.pyw` 中 `_open_qq_decrypt()`、`_add_qq_button()`、`_run_qq_batch()` 三部分
-移植到酒精块主程序源码中即可。详见 [插入方式.md](插入方式.md)。
+1. 复制 `工具模板/` 为 `工具/你的工具/`
+2. 修改 `tool.json` 的名称和 `tool.py` 的内容
+3. 打开酒精块点「工具管理… → 刷新」（或重启），按钮即出现
 
-### 2. 打包成独立 exe
+详见 [模块化开发.md](模块化开发.md)。
+
+### 打包成独立 exe
 
 ```powershell
 pyinstaller --noconfirm --onefile --windowed --name 酒精块 `
   --icon 酒精块.ico `
-  --add-data "引擎\QKKDecrypt\src;qkk\src" `
+  --hidden-import ncmdump `
+  --hidden-import mutagen `
+  --hidden-import PIL `
+  --hidden-import Crypto `
+  --hidden-import rich `
   --add-data "酒精块.pyc;." `
   --add-data "rename_tool.pyc;." `
-  插件\酒精块_enhanced.pyw
+  --add-data "工具\音乐解析;内置工具\音乐解析" `
+  壳\酒精块_enhanced.pyw
 ```
 
-打包后把 ffmpeg 放在 exe 旁边的 `assets\` 目录（文件名以 `ffmpeg` 开头即可），
-例如 `D:\酒精块\assets\ffmpeg-win-x86_64-v7.1.exe`。
-
-更详细的说明见 [构建.md](构建.md)。
+详见 [构建.md](构建.md)。
 
 ## 运行前提
 

@@ -1,0 +1,5 @@
+{
+  "name": "音乐解析",
+  "desc": "QQ/酷狗/网易云 加密音乐解析（mgg/mflac/mgg/kgm/kgg/vpr/ncm）",
+  "entry": "tool.py"
+}
