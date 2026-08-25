@@ -160,6 +160,66 @@ def _find_label(root, text):
     return None
 
 
+def _find_right_area(root):
+    """定位右侧面板（子文件夹配置 + 预览所在的容器）。
+
+    返回 (right_panel, inner_paned, pack_info)：
+      right_panel  - 右侧外层 Frame
+      inner_paned  - 里面装着两个卡片的 PanedWindow
+    """
+    label = _find_label(root, "子文件夹配置")
+    if label is None:
+        return None
+    inner = label.master.master   # 卡片 -> Frame
+    paned = inner.master          # PanedWindow
+    right_panel = paned.master    # 右侧外层 Frame
+    try:
+        pack_info = paned.pack_info()
+    except tk.TclError:
+        pack_info = None
+    return right_panel, paned, pack_info
+
+
+class ToolHost:
+    """给工具用的宿主对象：可嵌入右侧区域，也可开独立窗口。"""
+
+    def __init__(self, app):
+        self.app = app
+        self._area = None
+        self._right_panel = None
+        self._inner_paned = None
+        self._pack_info = None
+
+    def embed(self):
+        """隐藏右侧两个面板，返回一块可放工具界面的 Frame。"""
+        if self._area is not None:
+            return self._area
+        found = _find_right_area(self.app.root)
+        if found is None:
+            raise RuntimeError("找不到可替换的右侧面板")
+        right_panel, inner_paned, pack_info = found
+        self._right_panel = right_panel
+        self._inner_paned = inner_paned
+        self._pack_info = pack_info
+        inner_paned.pack_forget()
+        self._area = tk.Frame(right_panel, bg="#FFFFFF")
+        self._area.pack(fill="both", expand=True)
+        return self._area
+
+    def restore(self):
+        """恢复右侧原本的面板。"""
+        if self._area is None:
+            return
+        self._area.destroy()
+        self._area = None
+        if self._inner_paned is not None:
+            if self._pack_info:
+                self._inner_paned.pack(**self._pack_info)
+            else:
+                self._inner_paned.pack(fill="both", expand=True)
+            self._inner_paned = None
+
+
 def _ensure_tools_section(app):
     """在「命名规则」卡片下方新建一个「工具」区域，只创建一次。"""
     existing = getattr(app, "_tools_section", None)
@@ -247,6 +307,10 @@ def _launch_tool(app, tool):
         module = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = module
         spec.loader.exec_module(module)
+        on_embed = getattr(module, "on_embed", None)
+        if on_embed is not None:
+            on_embed(ToolHost(app))
+            return
         on_click = getattr(module, "on_click", None)
         if on_click is None:
             raise RuntimeError("工具缺少 on_click(root) 入口函数")

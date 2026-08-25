@@ -2,7 +2,9 @@
 # -*- coding: utf-8 -*-
 """音乐解析工具：QQ音乐 / 酷狗音乐 / 网易云音乐 加密文件解析。
 
-标准工具接口：def on_click(root) —— 由酒精块壳程序调用。
+标准工具接口：
+  - on_embed(host)  优先调用：占据酒精块右侧区域（替换子文件夹配置 + 预览）
+  - on_click(root)  兜底：独立窗口模式
 解密引擎放在本工具目录的 引擎/QKKDecrypt 下（GPLv3）。
 """
 
@@ -99,13 +101,8 @@ def _run_platform_batch(platform, inp, outp, fmt, sink):
     run_batch(batch, build_platform_adapter(platform))
 
 
-def on_click(root):
-    win = tk.Toplevel(root)
-    win.title("音乐解析")
-    win.transient(root)
-    win.resizable(False, False)
-
-    body = ttk.Frame(win, padding=16)
+def _build_ui(parent, close_cb, embedded=False):
+    body = ttk.Frame(parent, padding=16)
     body.pack(fill="both", expand=True)
 
     input_var = tk.StringVar(value=_default_input_dir())
@@ -126,11 +123,11 @@ def on_click(root):
             output_var.set(chosen)
 
     ttk.Label(body, text="音乐文件目录（可混合存放各平台加密歌曲）").grid(row=0, column=0, columnspan=3, sticky="w")
-    ttk.Entry(body, textvariable=input_var, width=48).grid(row=1, column=0, columnspan=2, sticky="ew", pady=(4, 8))
+    ttk.Entry(body, textvariable=input_var, width=52).grid(row=1, column=0, columnspan=2, sticky="ew", pady=(4, 8))
     ttk.Button(body, text="浏览…", command=browse_input).grid(row=1, column=2, sticky="e", padx=(8, 0), pady=(4, 8))
 
     ttk.Label(body, text="输出目录（解析后的歌曲）").grid(row=2, column=0, columnspan=3, sticky="w")
-    ttk.Entry(body, textvariable=output_var, width=48).grid(row=3, column=0, columnspan=2, sticky="ew", pady=(4, 8))
+    ttk.Entry(body, textvariable=output_var, width=52).grid(row=3, column=0, columnspan=2, sticky="ew", pady=(4, 8))
     ttk.Button(body, text="浏览…", command=browse_output).grid(row=3, column=2, sticky="e", padx=(8, 0), pady=(4, 8))
 
     ttk.Label(body, text="音乐平台").grid(row=4, column=0, sticky="w")
@@ -152,7 +149,11 @@ def on_click(root):
 
     buttons = ttk.Frame(body)
     buttons.grid(row=8, column=0, columnspan=4, sticky="e", pady=(12, 0))
-    close_btn = ttk.Button(buttons, text="关闭", command=win.destroy)
+    close_btn = ttk.Button(
+        buttons,
+        text="返回重命名" if embedded else "关闭",
+        command=close_cb,
+    )
     start_btn = ttk.Button(buttons, text="开始解析", command=lambda: start())
     start_btn.pack(side="right")
     close_btn.pack(side="right", padx=(0, 8))
@@ -175,7 +176,7 @@ def on_click(root):
             elif name == "batch_finished":
                 status_var.set("处理完成")
         try:
-            root.after(0, update)
+            parent.winfo_toplevel().after(0, update)
         except tk.TclError:
             pass
 
@@ -196,14 +197,14 @@ def on_click(root):
             "失败的歌曲请确认：\n"
             "· QQ音乐已登录并在后台运行\n"
             "· 酷狗 .kgg 需要安装酷狗客户端（提供 KGMusicV3.db）",
-            parent=win,
+            parent=parent,
         )
         status_var.set("完成")
 
     def fail(err):
         bar.stop()
         set_running(False)
-        messagebox.showerror("音乐解析", f"出错了：{err}\n\n请确认对应客户端已登录后重试。", parent=win)
+        messagebox.showerror("音乐解析", f"出错了：{err}\n\n请确认对应客户端已登录后重试。", parent=parent)
         status_var.set("出错")
 
     def start():
@@ -217,17 +218,17 @@ def on_click(root):
             "网易云音乐": "netease",
         }.get(platform_var.get(), "auto")
         if not inp:
-            messagebox.showwarning("音乐解析", "请先选择音乐文件目录。", parent=win)
+            messagebox.showwarning("音乐解析", "请先选择音乐文件目录。", parent=parent)
             return
         if not os.path.isdir(inp):
-            messagebox.showwarning("音乐解析", "目录不存在，请重新选择。", parent=win)
+            messagebox.showwarning("音乐解析", "目录不存在，请重新选择。", parent=parent)
             return
         if not outp:
-            messagebox.showwarning("音乐解析", "请先选择输出目录。", parent=win)
+            messagebox.showwarning("音乐解析", "请先选择输出目录。", parent=parent)
             return
         platforms = [platform] if platform != "auto" else sorted(_detect_platforms(inp))
         if not platforms:
-            messagebox.showwarning("音乐解析", f"目录里没有找到支持的加密音乐文件。\n\n{SUPPORTED_HINT}", parent=win)
+            messagebox.showwarning("音乐解析", f"目录里没有找到支持的加密音乐文件。\n\n{SUPPORTED_HINT}", parent=parent)
             return
         os.makedirs(outp, exist_ok=True)
         totals.update(success=0, skipped=0, failed=0)
@@ -241,11 +242,25 @@ def on_click(root):
                     _run_platform_batch(p, inp, outp, fmt, sink)
             except Exception as exc:
                 traceback.print_exc()
-                root.after(0, lambda: fail(str(exc)))
+                parent.winfo_toplevel().after(0, lambda: fail(str(exc)))
             else:
-                root.after(0, finish)
+                parent.winfo_toplevel().after(0, finish)
 
         threading.Thread(target=worker, daemon=True).start()
 
+
+def on_click(root):
+    """独立窗口模式（兼容旧壳程序）。"""
+    win = tk.Toplevel(root)
+    win.title("音乐解析")
+    win.transient(root)
+    win.resizable(False, False)
+    _build_ui(win, win.destroy, embedded=False)
     win.update_idletasks()
     win.grab_set()
+
+
+def on_embed(host):
+    """嵌入模式：把右侧「子文件夹配置 + 预览」整个换成音乐解析界面。"""
+    frame = host.embed()
+    _build_ui(frame, host.restore, embedded=True)
