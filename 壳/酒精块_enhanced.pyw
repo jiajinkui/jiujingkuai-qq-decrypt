@@ -147,54 +147,90 @@ def _style_from(ref):
     return kw
 
 
-def _add_tool_buttons(app):
+def _find_label(root, text):
+    for child in root.winfo_children():
+        try:
+            if str(child.cget("text")) == text:
+                return child
+        except tk.TclError:
+            pass
+        result = _find_label(child, text)
+        if result is not None:
+            return result
+    return None
+
+
+def _ensure_tools_section(app):
+    """在「命名规则」卡片下方新建一个「工具」区域，只创建一次。"""
+    existing = getattr(app, "_tools_section", None)
+    if existing is not None:
+        return existing
+
     root = app.root
+    name_label = _find_label(root, "命名规则")
+    if name_label is None:
+        return None
+    card = name_label.master
+    left_panel = card.master
+
+    card_bg = str(card.cget("bg"))
+    title_kw = {
+        "font": name_label.cget("font"),
+        "fg": name_label.cget("fg"),
+        "bg": name_label.cget("bg"),
+    }
+
+    section = tk.Frame(left_panel, bg=card_bg)
+    section.pack(fill="x", side="top")
+    title = tk.Label(section, text="工具", **title_kw)
+    title.pack(anchor="w", padx=14, pady=(12, 8))
+    row = tk.Frame(section, bg=card_bg)
+    row.pack(fill="x", padx=10, pady=(0, 12))
+
+    app._tools_section = (section, row)
+    app._tool_buttons = set()
+    return app._tools_section
+
+
+def _add_tool_buttons(app):
     _log = os.path.join(os.environ.get("TEMP", "."), "酒精块_增强版.log")
     try:
-        frame = _find_tools_frame(root)
-        if frame is None:
+        section = _ensure_tools_section(app)
+        if section is None:
             return
-        ref = None
-        for c in frame.winfo_children():
-            try:
-                if str(c.cget("text")) == "日志…":
-                    ref = c
-                    break
-            except tk.TclError:
-                pass
-        if ref is None:
-            return
-        kw = _style_from(ref)
-        try:
-            geom = ref.pack_info()
-        except tk.TclError:
-            geom = ref.grid_info()
+        _, row = section
 
-        added = getattr(app, "_tool_buttons", set())
-        tools = _scan_tools()
-        for tool in tools:
+        # 以「日志…」按钮为样式基准
+        tools_row = _find_tools_frame(app.root)
+        ref = None
+        if tools_row is not None:
+            for c in tools_row.winfo_children():
+                try:
+                    if str(c.cget("text")) == "日志…":
+                        ref = c
+                        break
+                except tk.TclError:
+                    pass
+        kw = _style_from(ref) if ref is not None else {}
+        kw.setdefault("padx", 8)
+        kw.setdefault("pady", 3)
+
+        added = app._tool_buttons
+        for tool in _scan_tools():
             if tool["id"] in added:
                 continue
             added.add(tool["id"])
             btn = tk.Button(
-                frame, text=tool["name"],
+                row, text=tool["name"],
                 command=lambda t=tool: _launch_tool(app, t),
                 **kw,
             )
-            try:
-                btn.pack(**geom)
-            except tk.TclError:
-                btn.grid(**geom)
-        app._tool_buttons = added
+            btn.pack(side="left", padx=4, pady=3)
 
-        # 工具管理入口
         if "工具管理…" not in added:
             added.add("工具管理…")
-            mgr = tk.Button(frame, text="工具管理…", command=lambda: _open_tool_manager(app), **kw)
-            try:
-                mgr.pack(**geom)
-            except tk.TclError:
-                mgr.grid(**geom)
+            mgr = tk.Button(row, text="工具管理…", command=lambda: _open_tool_manager(app), **kw)
+            mgr.pack(side="left", padx=4, pady=3)
     except Exception:
         try:
             with open(_log, "a", encoding="utf-8") as f:
@@ -259,6 +295,12 @@ def _open_tool_manager(app):
             subprocess.Popen(["explorer", str(folder)])
 
     def refresh():
+        section = getattr(app, "_tools_section", None)
+        if section is not None:
+            for child in section[1].wininfo_children():
+                child.destroy()
+            app._tool_buttons = set()
+        _add_tool_buttons(app)
         for item in tree.get_children():
             tree.delete(item)
         for tool in _scan_tools():
