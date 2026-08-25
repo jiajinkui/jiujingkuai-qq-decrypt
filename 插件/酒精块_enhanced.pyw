@@ -3,7 +3,7 @@
 """酒精块（增强版）: 原版全部功能 + 全平台音乐解密
 
 原理：把原版主程序字节码原样加载执行，仅在界面上追加一个
-“QQ音乐解密”按钮，点击后弹出多平台解密对话框。
+“音乐解析”按钮，点击后弹出多平台解密对话框。
 解密引擎来自 QKKDecrypt（GPLv3，仅本地处理合法下载的音乐文件）。
 支持平台：
   - QQ音乐   .mflac / .mgg / .mmp4
@@ -112,7 +112,7 @@ def _add_qq_button(app):
                 kw[key] = ref.cget(key)
             except tk.TclError:
                 pass
-        btn = tk.Button(frame, text="QQ音乐解密", command=lambda: _open_qq_decrypt(app), **kw)
+        btn = tk.Button(frame, text="音乐解析", command=lambda: _open_music_parser(app), **kw)
         try:
             info = ref.pack_info()
             btn.pack(**info)
@@ -137,7 +137,7 @@ def _default_output_dir():
         base = pathlib.Path(sys.executable).resolve().parent
     else:
         base = pathlib.Path(__file__).resolve().parent
-    return str(base / "音乐解密输出")
+    return str(base / "音乐解析输出")
 
 
 PLATFORM_LABELS = {
@@ -212,10 +212,10 @@ def _run_platform_batch(platform, inp, outp, fmt, sink):
     run_batch(batch, adapter)
 
 
-def _open_qq_decrypt(app):
+def _open_music_parser(app):
     root = app.root
     win = tk.Toplevel(root)
-    win.title("音乐解密")
+    win.title("音乐解析")
     win.transient(root)
     win.resizable(False, False)
 
@@ -304,7 +304,7 @@ def _open_qq_decrypt(app):
         bar.stop()
         set_running(False)
         messagebox.showinfo(
-            "音乐解密",
+            "音乐解析",
             f"处理完成！\n成功 {totals['success']} 个，跳过 {totals['skipped']} 个，失败 {totals['failed']} 个。\n"
             f"输出目录：{output_var.get()}\n\n"
             "失败的歌曲请确认：\n"
@@ -318,7 +318,7 @@ def _open_qq_decrypt(app):
         bar.stop()
         set_running(False)
         messagebox.showerror(
-            "音乐解密",
+            "音乐解析",
             f"出错了：{err}\n\n请确认对应客户端已登录后重试。",
             parent=win,
         )
@@ -335,17 +335,17 @@ def _open_qq_decrypt(app):
             "网易云音乐": "netease",
         }.get(platform_var.get(), "auto")
         if not inp:
-            messagebox.showwarning("音乐解密", "请先选择音乐文件目录。", parent=win)
+            messagebox.showwarning("音乐解析", "请先选择音乐文件目录。", parent=win)
             return
         if not os.path.isdir(inp):
-            messagebox.showwarning("音乐解密", "目录不存在，请重新选择。", parent=win)
+            messagebox.showwarning("音乐解析", "目录不存在，请重新选择。", parent=win)
             return
         if not outp:
-            messagebox.showwarning("音乐解密", "请先选择输出目录。", parent=win)
+            messagebox.showwarning("音乐解析", "请先选择输出目录。", parent=win)
             return
         platforms = [platform] if platform != "auto" else sorted(_detect_platforms(inp))
         if not platforms:
-            messagebox.showwarning("音乐解密", f"目录里没有找到支持的加密音乐文件。\n\n{SUPPORTED_HINT}", parent=win)
+            messagebox.showwarning("音乐解析", f"目录里没有找到支持的加密音乐文件。\n\n{SUPPORTED_HINT}", parent=win)
             return
         os.makedirs(outp, exist_ok=True)
         totals.update(success=0, skipped=0, failed=0)
