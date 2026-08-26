@@ -14,6 +14,7 @@ import sys
 import threading
 import tkinter as tk
 import traceback
+import json
 from tkinter import filedialog, messagebox, ttk
 
 TOOL_DIR = pathlib.Path(__file__).resolve().parent
@@ -34,6 +35,30 @@ SUPPORTED_HINT = (
     "酷狗音乐：.kgm / .kgma / .kgg / .vpr\n"
     "网易云音乐：.ncm"
 )
+
+
+def _config_path():
+    if getattr(sys, "frozen", False):
+        base = pathlib.Path(os.environ.get("APPDATA", str(pathlib.Path.home()))) / "酒精块" / "工具配置"
+    else:
+        base = TOOL_DIR.parent / "工具配置"
+    base.mkdir(parents=True, exist_ok=True)
+    return base / "音乐解析.json"
+
+
+def _load_config():
+    try:
+        data = json.loads(_config_path().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_config(data):
+    try:
+        _config_path().write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    except OSError:
+        pass
 
 
 def _default_input_dir():
@@ -83,8 +108,10 @@ def _platform_settings(platform, fmt):
 
 
 def _run_platform_batch(platform, inp, outp, fmt, sink):
-    if str(ENGINE_DIR) not in sys.path:
-        sys.path.insert(0, str(ENGINE_DIR))
+    # src 包位于 引擎/QKKDecrypt/src，导入时需要把它的父目录加入搜索路径
+    engine_root = ENGINE_DIR.parent
+    if str(engine_root) not in sys.path:
+        sys.path.insert(0, str(engine_root))
     from src.Application.models import BatchRunConfig
     from src.Application.decrypt_service import run_batch
     from src.Infrastructure.platforms.registry import build_platform_adapter
@@ -105,10 +132,13 @@ def _build_ui(parent, close_cb, embedded=False):
     body = ttk.Frame(parent, padding=16)
     body.pack(fill="both", expand=True)
 
-    input_var = tk.StringVar(value=_default_input_dir())
-    output_var = tk.StringVar(value=_default_output_dir())
-    fmt_var = tk.StringVar(value="m4a")
-    platform_var = tk.StringVar(value="自动检测")
+    cfg = _load_config()
+    input_var = tk.StringVar(value=cfg.get("input_dir") or _default_input_dir())
+    output_var = tk.StringVar(value=cfg.get("output_dir") or _default_output_dir())
+    fmt_var = tk.StringVar(value=cfg.get("format") if cfg.get("format") in ("m4a", "mp3", "flac", "wav") else "m4a")
+    platform_var = tk.StringVar(
+        value=cfg.get("platform") if cfg.get("platform") in PLATFORM_CHOICES else "自动检测"
+    )
     status_var = tk.StringVar(value="就绪")
     totals = {"success": 0, "skipped": 0, "failed": 0}
 
@@ -204,8 +234,8 @@ def _build_ui(parent, close_cb, embedded=False):
     def fail(err):
         bar.stop()
         set_running(False)
+        status_var.set(f"出错：{err}")
         messagebox.showerror("音乐解析", f"出错了：{err}\n\n请确认对应客户端已登录后重试。", parent=parent)
-        status_var.set("出错")
 
     def start():
         inp = input_var.get().strip().strip('"')
@@ -230,6 +260,12 @@ def _build_ui(parent, close_cb, embedded=False):
         if not platforms:
             messagebox.showwarning("音乐解析", f"目录里没有找到支持的加密音乐文件。\n\n{SUPPORTED_HINT}", parent=parent)
             return
+        _save_config({
+            "input_dir": inp,
+            "output_dir": outp,
+            "format": fmt,
+            "platform": platform_var.get(),
+        })
         os.makedirs(outp, exist_ok=True)
         totals.update(success=0, skipped=0, failed=0)
         set_running(True)

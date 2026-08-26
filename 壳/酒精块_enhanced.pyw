@@ -118,17 +118,30 @@ def _scan_tools():
                 meta = json.loads(manifest.read_text(encoding="utf-8"))
                 name = str(meta.get("name") or folder.name)
                 desc = str(meta.get("desc") or "")
-                entry = str(meta.get("entry") or "tool.py")
-                entry_path = folder / entry
-                if not entry_path.is_file():
-                    continue
-                found[name] = {
-                    "id": name,
-                    "name": name,
-                    "desc": desc,
-                    "entry": str(entry_path),
-                    "source": source,
-                }
+                command = str(meta.get("command") or "")
+                if command:
+                    command_path = folder / command
+                    if not command_path.is_file():
+                        continue
+                    found[name] = {
+                        "id": name,
+                        "name": name,
+                        "desc": desc,
+                        "command": str(command_path),
+                        "source": source,
+                    }
+                else:
+                    entry = str(meta.get("entry") or "tool.py")
+                    entry_path = folder / entry
+                    if not entry_path.is_file():
+                        continue
+                    found[name] = {
+                        "id": name,
+                        "name": name,
+                        "desc": desc,
+                        "entry": str(entry_path),
+                        "source": source,
+                    }
             except (OSError, ValueError):
                 continue
     return list(found.values())
@@ -252,6 +265,43 @@ def _ensure_tools_section(app):
     return app._tools_section
 
 
+def _render_tool_row(row):
+    """用 grid 把工具按钮按当前宽度自动换行排列，避免按钮被挤没。"""
+    try:
+        buttons = [c for c in row.winfo_children() if isinstance(c, tk.Button)]
+        if not buttons:
+            return
+        width = row.winfo_width()
+        if width <= 1:
+            width = row.winfo_reqwidth()
+        grid_row = 0
+        col = 0
+        used = 0
+        for btn in buttons:
+            item_width = btn.winfo_reqwidth() + 8
+            if col > 0 and used + item_width > width:
+                col = 0
+                grid_row += 1
+                used = 0
+            btn.grid(row=grid_row, column=col, padx=4, pady=3, sticky="w")
+            col += 1
+            used += item_width
+    except tk.TclError:
+        pass
+
+
+def _bind_row_resize(row):
+    def on_configure(_event):
+        if getattr(row, "_relayout_after", None):
+            try:
+                row.after_cancel(row._relayout_after)
+            except Exception:
+                pass
+        row._relayout_after = row.after(80, lambda: _render_tool_row(row))
+
+    row.bind("<Configure>", on_configure)
+
+
 def _add_tool_buttons(app):
     _log = os.path.join(os.environ.get("TEMP", "."), "酒精块_增强版.log")
     try:
@@ -285,12 +335,12 @@ def _add_tool_buttons(app):
                 command=lambda t=tool: _launch_tool(app, t),
                 **kw,
             )
-            btn.pack(side="left", padx=4, pady=3)
 
         if "工具管理…" not in added:
             added.add("工具管理…")
             mgr = tk.Button(row, text="工具管理…", command=lambda: _open_tool_manager(app), **kw)
-            mgr.pack(side="left", padx=4, pady=3)
+        _bind_row_resize(row)
+        _render_tool_row(row)
     except Exception:
         try:
             with open(_log, "a", encoding="utf-8") as f:
@@ -301,6 +351,12 @@ def _add_tool_buttons(app):
 
 def _launch_tool(app, tool):
     try:
+        if tool.get("command"):
+            exe = tool["command"]
+            if not os.path.isfile(exe):
+                raise RuntimeError(f"找不到程序：{exe}")
+            subprocess.Popen([exe], cwd=os.path.dirname(exe))
+            return
         spec = importlib.util.spec_from_file_location(f"alcohol_tool_{tool['id']}", tool["entry"])
         if spec is None or spec.loader is None:
             raise RuntimeError("无法加载工具模块")
@@ -365,11 +421,12 @@ def _open_tool_manager(app):
                 child.destroy()
             app._tool_buttons = set()
         _add_tool_buttons(app)
+        if section is not None:
+            _render_tool_row(section[1])
         for item in tree.get_children():
             tree.delete(item)
         for tool in _scan_tools():
             tree.insert("", "end", text=tool["name"], values=(tool["desc"], tool["source"]))
-        _add_tool_buttons(app)
 
     ttk.Button(body, text="打开工具文件夹", command=open_folder).grid(row=2, column=0, sticky="w")
     ttk.Button(body, text="刷新", command=refresh).grid(row=2, column=1, sticky="e", padx=(8, 0))
