@@ -502,10 +502,18 @@ class QQMusicCookieProvider:
     def get_cookie(self) -> dict[str, str] | None:
         if self._cached is not None:
             return self._cached
-        result = self._extract_windows_cookie()
-        if result is not None:
-            self._cached = result
-        return result
+        results = self._extract_windows_cookies()
+        if results:
+            self._cached = results[0]
+            return results[0]
+        return None
+
+    def get_all_cookies(self) -> list[dict[str, str]]:
+        """返回内存中所有不同的登录态，供逐份尝试（第一份可能是过期副本）。"""
+        results = self._extract_windows_cookies()
+        if results:
+            self._cached = results[0]
+        return results
 
     @classmethod
     def _parse_cookie(cls, raw: str) -> dict[str, str] | None:
@@ -528,11 +536,16 @@ class QQMusicCookieProvider:
 
     @classmethod
     def _extract_windows_cookie(cls) -> dict[str, str] | None:
+        results = cls._extract_windows_cookies()
+        return results[0] if results else None
+
+    @classmethod
+    def _extract_windows_cookies(cls) -> list[dict[str, str]]:
         try:
             kernel32 = ctypes.windll.kernel32
             psapi = ctypes.windll.psapi
         except AttributeError:
-            return None
+            return []
         configure_windows_process_api(kernel32, psapi)
 
         process_vm_read = 0x0010
@@ -540,7 +553,7 @@ class QQMusicCookieProvider:
         enum_buffer = (ctypes.wintypes.DWORD * 4096)()
         cb_needed = ctypes.wintypes.DWORD()
         if not psapi.EnumProcesses(enum_buffer, ctypes.sizeof(enum_buffer), ctypes.byref(cb_needed)):
-            return None
+            return []
 
         qqmusic_pid = None
         max_path = 260
@@ -560,11 +573,11 @@ class QQMusicCookieProvider:
             finally:
                 kernel32.CloseHandle(handle)
         if qqmusic_pid is None:
-            return None
+            return []
 
         process_handle = kernel32.OpenProcess(process_vm_read | process_query_information, False, qqmusic_pid)
         if not process_handle:
-            return None
+            return []
 
         class MEMORY_BASIC_INFORMATION(ctypes.Structure):
             _fields_ = [
@@ -583,6 +596,8 @@ class QQMusicCookieProvider:
         address = 0
         mbi = MEMORY_BASIC_INFORMATION()
         bytes_read = ctypes.c_size_t()
+        found: list[dict[str, str]] = []
+        seen: set[str] = set()
         try:
             while address < 0x7FFFFFFFFFFFFFFF:
                 if kernel32.VirtualQueryEx(process_handle, ctypes.c_void_p(address), ctypes.byref(mbi), ctypes.sizeof(mbi)) == 0:
@@ -595,19 +610,24 @@ class QQMusicCookieProvider:
                     buffer = (ctypes.c_char * region_size)()
                     if kernel32.ReadProcessMemory(process_handle, ctypes.c_void_p(base_address), buffer, region_size, ctypes.byref(bytes_read)):
                         data = bytes(buffer[: bytes_read.value])
-                        position = data.find(cls.COOKIE_MARKER)
-                        if position >= 0:
+                        position = 0
+                        while True:
+                            position = data.find(cls.COOKIE_MARKER, position)
+                            if position < 0:
+                                break
                             raw = data[position: position + 512].split(b"\0", 1)[0].decode("utf-8", errors="ignore")
                             parsed = cls._parse_cookie(raw)
-                            if parsed is not None:
-                                return parsed
+                            if parsed is not None and parsed["cookie"] not in seen:
+                                seen.add(parsed["cookie"])
+                                found.append(parsed)
+                            position += len(cls.COOKIE_MARKER)
                 next_address = base_address + region_size
                 if next_address <= address:
                     break
                 address = next_address
         finally:
             kernel32.CloseHandle(process_handle)
-        return None
+        return found
 
 
 class QQEKeyClient:
@@ -748,13 +768,17 @@ class QQOfflineMusicExDecryptor:
         if not _settings_bool(settings, "qq_fetch_missing_ekey", True):
             return None
 
-        cookie_info = self.cookie_provider.get_cookie()
-        if not cookie_info:
+        cookie_infos = self.cookie_provider.get_all_cookies()
+        if not cookie_infos:
             return None
-        ekey = self.ekey_client.fetch(meta.song_mid, meta.filename, cookie_info["cookie"], cookie_info["uin"])
-        if ekey:
-            self._cache_ekey(cache_key, ekey, settings)
-        return ekey
+        # 内存里可能存在多份登录态副本，第一份往往是过期缓存，
+        # 逐份尝试直到某一份成功换取 ekey（最多试 10 份，避免全部失效时过慢）。
+        for cookie_info in cookie_infos[:10]:
+            ekey = self.ekey_client.fetch(meta.song_mid, meta.filename, cookie_info["cookie"], cookie_info["uin"])
+            if ekey:
+                self._cache_ekey(cache_key, ekey, settings)
+                return ekey
+        return None
 
     @staticmethod
     def _cache_key(meta: QQEncryptedTail) -> str:

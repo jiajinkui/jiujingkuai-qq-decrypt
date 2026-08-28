@@ -225,7 +225,8 @@ def _build_ui(parent, close_cb, embedded=False):
             f"处理完成！\n成功 {totals['success']} 个，跳过 {totals['skipped']} 个，失败 {totals['failed']} 个。\n"
             f"输出目录：{output_var.get()}\n\n"
             "失败的歌曲请确认：\n"
-            "· QQ音乐已登录并在后台运行\n"
+            "· QQ音乐已登录并在后台运行；仍失败时请完全退出（托盘图标→退出）\n"
+            "  再重新打开登录后重试\n"
             "· 酷狗 .kgg 需要安装酷狗客户端（提供 KGMusicV3.db）",
             parent=parent,
         )
